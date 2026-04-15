@@ -1,3 +1,5 @@
+//! HTTP route handlers for experiment management.
+
 use axum::extract::{Path, State};
 use axum::response::IntoResponse;
 use axum::Json;
@@ -7,10 +9,12 @@ use crate::db::Database;
 use crate::error::AppError;
 use crate::models::CreateExperimentRequest;
 
+/// Create a new experiment.
 pub async fn create_experiment(
     State(db): State<Database>,
     Json(req): Json<CreateExperimentRequest>,
 ) -> Result<impl IntoResponse, AppError> {
+    req.validate()?;
     let experiment = db.create_experiment(&req)?;
     Ok((
         axum::http::StatusCode::CREATED,
@@ -18,11 +22,13 @@ pub async fn create_experiment(
     ))
 }
 
+/// List all experiments.
 pub async fn list_experiments(State(db): State<Database>) -> Result<impl IntoResponse, AppError> {
     let experiments = db.list_experiments()?;
     Ok(Json(json!({ "data": experiments })))
 }
 
+/// Get an experiment with its evaluation configs.
 pub async fn get_experiment(
     State(db): State<Database>,
     Path(id): Path<String>,

@@ -21,6 +21,8 @@ On error:
 }
 ```
 
+Error codes: `not_found` (404), `bad_request` (400), `validation_error` (422), `database_error` (500), `internal_error` (500).
+
 ---
 
 ## Health
@@ -49,6 +51,8 @@ Create a new dataset.
 }
 ```
 
+**Validation:** `name` must be 1–256 characters.
+
 **Response (201):**
 ```json
 {
@@ -67,37 +71,73 @@ Create a new dataset.
 
 List all datasets.
 
-**Response (200):**
+### `GET /api/datasets/:id`
+
+Get a specific dataset.
+
+### `POST /api/datasets/:id/documents`
+
+Add documents to a dataset.
+
+**Request:**
+```json
+{
+  "documents": [
+    { "content": "Document text here...", "metadata": "{\"source\":\"web\"}" },
+    { "content": "Another document..." }
+  ]
+}
+```
+
+**Validation:** At least one document required. Content must be 1 byte to 1 MB.
+
+**Response (201):**
 ```json
 {
   "data": [
     {
       "id": "...",
-      "name": "MS MARCO Passage",
-      "description": "...",
-      "document_count": 500000,
-      "created_at": "...",
-      "updated_at": "..."
+      "dataset_id": "...",
+      "content": "Document text here...",
+      "metadata": "{\"source\":\"web\"}",
+      "created_at": "..."
     }
   ]
 }
 ```
 
-### `GET /api/datasets/:id`
+### `POST /api/datasets/:id/queries`
 
-Get a specific dataset.
+Add queries with relevance judgments.
 
-**Response (200):**
+**Request:**
 ```json
 {
-  "data": {
-    "id": "...",
-    "name": "MS MARCO Passage",
-    "description": "...",
-    "document_count": 500000,
-    "created_at": "...",
-    "updated_at": "..."
-  }
+  "queries": [
+    {
+      "text": "What is RAG?",
+      "judgments": [
+        { "document_id": "doc-uuid", "relevance": 3.0 },
+        { "document_id": "doc-uuid-2", "relevance": 1.0 }
+      ]
+    }
+  ]
+}
+```
+
+**Validation:** At least one query required. Query text must be 1 byte to 1 MB.
+
+**Response (201):**
+```json
+{
+  "data": [
+    {
+      "id": "...",
+      "dataset_id": "...",
+      "text": "What is RAG?",
+      "created_at": "..."
+    }
+  ]
 }
 ```
 
@@ -116,6 +156,8 @@ Create a new experiment.
   "description": "Compare 256 vs 512 vs 1024 chunk sizes"
 }
 ```
+
+**Validation:** `name` must be 1–256 characters.
 
 **Response (201):**
 ```json
@@ -138,31 +180,6 @@ List all experiments.
 
 Get experiment with its evaluation configs.
 
-**Response (200):**
-```json
-{
-  "data": {
-    "id": "...",
-    "name": "Chunk size comparison",
-    "description": "...",
-    "created_at": "...",
-    "updated_at": "...",
-    "configs": [
-      {
-        "id": "...",
-        "experiment_id": "...",
-        "dataset_id": "...",
-        "chunk_size": 512,
-        "chunk_overlap": 64,
-        "embedding_model": "mock",
-        "retrieval_top_k": 10,
-        "created_at": "..."
-      }
-    ]
-  }
-}
-```
-
 ---
 
 ## Evaluations
@@ -183,6 +200,11 @@ Create an evaluation configuration.
 }
 ```
 
+**Validation:**
+- `chunk_size`: 1–10,000
+- `chunk_overlap`: 0 to chunk_size−1
+- `retrieval_top_k`: 1–1,000
+
 **Response (201):**
 ```json
 {
@@ -201,7 +223,7 @@ Create an evaluation configuration.
 
 ### `POST /api/evaluations/runs`
 
-Create and trigger an evaluation run.
+Create an evaluation run (pending status).
 
 **Request:**
 ```json
@@ -210,23 +232,9 @@ Create and trigger an evaluation run.
 }
 ```
 
-**Response (201):**
-```json
-{
-  "data": {
-    "id": "...",
-    "config_id": "...",
-    "status": "pending",
-    "started_at": null,
-    "finished_at": null,
-    "created_at": "..."
-  }
-}
-```
+### `POST /api/evaluations/runs/:id/execute`
 
-### `GET /api/evaluations/runs/:id`
-
-Get a run with its metric results.
+Execute the evaluation pipeline: chunk → embed → rank → score.
 
 **Response (200):**
 ```json
@@ -242,8 +250,10 @@ Get a run with its metric results.
       {
         "id": "...",
         "run_id": "...",
-        "metric_name": "ndcg@10",
+        "query_id": "...",
+        "metric_name": "ndcg",
         "metric_value": 0.85,
+        "k": 10,
         "details": null,
         "created_at": "..."
       }
@@ -252,25 +262,13 @@ Get a run with its metric results.
 }
 ```
 
+### `GET /api/evaluations/runs/:id`
+
+Get a run with its metric results.
+
 ### `GET /api/evaluations/runs/:id/results`
 
 Get metric results for a run.
-
-**Response (200):**
-```json
-{
-  "data": [
-    {
-      "id": "...",
-      "run_id": "...",
-      "metric_name": "ndcg@10",
-      "metric_value": 0.85,
-      "details": null,
-      "created_at": "..."
-    }
-  ]
-}
-```
 
 ---
 

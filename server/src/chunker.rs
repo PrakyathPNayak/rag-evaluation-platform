@@ -1,3 +1,9 @@
+//! Document chunking strategies for splitting text into retrieval units.
+//!
+//! Provides fixed-size character-based chunking and sentence-based chunking,
+//! both with configurable overlap. Used by the evaluation pipeline to segment
+//! documents before embedding and retrieval.
+
 /// Split text into fixed-size chunks with optional overlap.
 pub fn fixed_size_chunks(text: &str, chunk_size: usize, overlap: usize) -> Vec<String> {
     if text.is_empty() || chunk_size == 0 {
@@ -27,6 +33,8 @@ pub fn fixed_size_chunks(text: &str, chunk_size: usize, overlap: usize) -> Vec<S
 
 /// Split text into sentence-based chunks, respecting a maximum size with overlap
 /// counted in number of sentences.
+///
+/// Available for future use by the evaluation pipeline alongside [`fixed_size_chunks`].
 pub fn sentence_chunks(text: &str, max_chunk_size: usize, overlap: usize) -> Vec<String> {
     if text.is_empty() || max_chunk_size == 0 {
         return vec![];
@@ -124,5 +132,47 @@ mod tests {
     #[test]
     fn test_sentence_chunks_empty() {
         assert!(sentence_chunks("", 5, 0).is_empty());
+    }
+
+    // Edge case tests
+
+    #[test]
+    fn test_fixed_size_unicode() {
+        let text = "こんにちは世界🌍";
+        let chunks = fixed_size_chunks(text, 3, 0);
+        assert_eq!(chunks[0], "こんに");
+        assert_eq!(chunks[1], "ちは世");
+        assert_eq!(chunks[2], "界🌍");
+    }
+
+    #[test]
+    fn test_fixed_size_very_long() {
+        let text = "a".repeat(10_000);
+        let chunks = fixed_size_chunks(&text, 100, 0);
+        assert_eq!(chunks.len(), 100);
+        assert!(chunks.iter().all(|c| c.len() == 100));
+    }
+
+    #[test]
+    fn test_fixed_size_overlap_exceeds_chunk() {
+        // When overlap >= chunk_size, step becomes 1
+        let chunks = fixed_size_chunks("abcde", 2, 5);
+        assert!(!chunks.is_empty());
+        // Should still make progress (step = 1)
+        assert!(chunks.len() >= 2);
+    }
+
+    #[test]
+    fn test_fixed_size_single_char() {
+        let chunks = fixed_size_chunks("a", 10, 0);
+        assert_eq!(chunks, vec!["a"]);
+    }
+
+    #[test]
+    fn test_sentence_no_punctuation() {
+        let text = "no punctuation here";
+        let chunks = sentence_chunks(text, 2, 0);
+        assert_eq!(chunks.len(), 1);
+        assert_eq!(chunks[0], "no punctuation here");
     }
 }

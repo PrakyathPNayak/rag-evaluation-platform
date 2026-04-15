@@ -13,6 +13,10 @@ echo "=== Rust tests ==="
 cargo test --workspace
 
 echo "=== Python tests ==="
-cd python-sidecar && python3 -m pytest tests/ -v
+if command -v python3 &> /dev/null && [ -d "python-sidecar" ]; then
+    cd python-sidecar && python3 -m pytest tests/ -v && cd ..
+else
+    echo "Skipping Python tests (python3 not found or python-sidecar missing)"
+fi
 
 echo "All checks passed!"

@@ -1,10 +1,13 @@
-/// Application configuration loaded from environment variables.
+//! Application configuration loaded from environment variables.
+
+/// Server configuration populated from `RAGEVAL_*` environment variables.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct AppConfig {
     pub host: String,
     pub port: u16,
     pub database_path: String,
+    /// URL of the Python sidecar service (reserved for future embedding integration).
+    #[allow(dead_code)]
     pub python_sidecar_url: String,
 }
 
