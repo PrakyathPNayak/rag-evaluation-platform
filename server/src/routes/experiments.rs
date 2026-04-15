@@ -1,0 +1,32 @@
+use axum::extract::{Path, State};
+use axum::response::IntoResponse;
+use axum::Json;
+use serde_json::json;
+
+use crate::db::Database;
+use crate::error::AppError;
+use crate::models::CreateExperimentRequest;
+
+pub async fn create_experiment(
+    State(db): State<Database>,
+    Json(req): Json<CreateExperimentRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let experiment = db.create_experiment(&req)?;
+    Ok((
+        axum::http::StatusCode::CREATED,
+        Json(json!({ "data": experiment })),
+    ))
+}
+
+pub async fn list_experiments(State(db): State<Database>) -> Result<impl IntoResponse, AppError> {
+    let experiments = db.list_experiments()?;
+    Ok(Json(json!({ "data": experiments })))
+}
+
+pub async fn get_experiment(
+    State(db): State<Database>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    let exp = db.get_experiment_with_configs(&id)?;
+    Ok(Json(json!({ "data": exp })))
+}

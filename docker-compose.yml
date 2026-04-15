@@ -1,0 +1,24 @@
+services:
+  rageval-server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      - RAGEVAL_HOST=0.0.0.0
+      - RAGEVAL_PORT=8080
+      - RAGEVAL_DB_PATH=/data/rageval.db
+      - RAGEVAL_PYTHON_URL=http://rageval-python:8000
+    volumes:
+      - rageval-data:/data
+
+  rageval-python:
+    build:
+      context: ./python-sidecar
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+
+volumes:
+  rageval-data:
