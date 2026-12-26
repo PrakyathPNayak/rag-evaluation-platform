@@ -20,6 +20,8 @@ impl Database {
     /// Open (or create) a database at the given file path.
     pub fn new(path: &str) -> Result<Self, AppError> {
         let conn = Connection::open(path).map_err(AppError::Database)?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(AppError::Database)?;
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
         };
@@ -30,6 +32,8 @@ impl Database {
     /// Create an in-memory database (for testing).
     pub fn in_memory() -> Result<Self, AppError> {
         let conn = Connection::open_in_memory().map_err(AppError::Database)?;
+        conn.execute_batch("PRAGMA foreign_keys = ON;")
+            .map_err(AppError::Database)?;
         let db = Self {
             conn: Arc::new(Mutex::new(conn)),
         };
@@ -306,10 +310,11 @@ impl Database {
         dataset_id: &str,
         docs: &[DocumentInput],
     ) -> Result<Vec<Document>, AppError> {
-        let conn = self
+        let mut conn = self
             .conn
             .lock()
             .map_err(|e| AppError::Internal(format!("Database lock poisoned: {e}")))?;
+        let tx = conn.transaction().map_err(AppError::Database)?;
         let now = now_iso();
         let mut result = Vec::with_capacity(docs.len());
         for doc in docs {
@@ -320,17 +325,18 @@ impl Database {
                 metadata: doc.metadata.clone().unwrap_or_else(|| "{}".to_string()),
                 created_at: now.clone(),
             };
-            conn.execute(
+            tx.execute(
                 "INSERT INTO documents (id, dataset_id, content, metadata, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![d.id, d.dataset_id, d.content, d.metadata, d.created_at],
             )?;
             result.push(d);
         }
-        conn.execute(
+        tx.execute(
             "UPDATE datasets SET document_count = (SELECT COUNT(*) FROM documents WHERE dataset_id = ?1), updated_at = ?2 WHERE id = ?1",
             params![dataset_id, now],
         )?;
+        tx.commit().map_err(AppError::Database)?;
         Ok(result)
     }
 
@@ -367,10 +373,11 @@ impl Database {
         dataset_id: &str,
         queries: &[QueryInput],
     ) -> Result<Vec<Query>, AppError> {
-        let conn = self
+        let mut conn = self
             .conn
             .lock()
             .map_err(|e| AppError::Internal(format!("Database lock poisoned: {e}")))?;
+        let tx = conn.transaction().map_err(AppError::Database)?;
         let now = now_iso();
         let mut result = Vec::with_capacity(queries.len());
         for q in queries {
@@ -380,18 +387,32 @@ impl Database {
                 text: q.text.clone(),
                 created_at: now.clone(),
             };
-            conn.execute(
+            tx.execute(
                 "INSERT INTO queries (id, dataset_id, text, created_at) VALUES (?1, ?2, ?3, ?4)",
                 params![query.id, query.dataset_id, query.text, query.created_at],
             )?;
             for j in &q.judgments {
-                conn.execute(
+                let doc_exists: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM documents WHERE id = ?1 AND dataset_id = ?2)",
+                        params![j.document_id, dataset_id],
+                        |row| row.get(0),
+                    )
+                    .map_err(AppError::Database)?;
+                if !doc_exists {
+                    return Err(AppError::NotFound(format!(
+                        "document {} not found in dataset {dataset_id}",
+                        j.document_id
+                    )));
+                }
+                tx.execute(
                     "INSERT INTO relevance_judgments (query_id, document_id, relevance) VALUES (?1, ?2, ?3)",
                     params![query.id, j.document_id, j.relevance],
                 )?;
             }
             result.push(query);
         }
+        tx.commit().map_err(AppError::Database)?;
         Ok(result)
     }
 
@@ -555,6 +576,9 @@ impl Database {
         &self,
         req: &CreateEvaluationRunRequest,
     ) -> Result<EvaluationRun, AppError> {
+        // Verify referenced config exists
+        self.get_evaluation_config(&req.config_id)?;
+
         let run = EvaluationRun {
             id: new_id(),
             config_id: req.config_id.clone(),
@@ -933,5 +957,82 @@ mod tests {
         let finished = db.get_evaluation_run(&run.id).unwrap();
         assert_eq!(finished.status, "completed");
         assert!(finished.finished_at.is_some());
+    }
+
+    #[test]
+    fn test_foreign_keys_enabled() {
+        let db = Database::in_memory().unwrap();
+        let enabled: i64 = {
+            let conn = db.conn.lock().unwrap();
+            conn.query_row("PRAGMA foreign_keys;", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(enabled, 1);
+
+        // Inserting a document with a nonexistent dataset_id must fail at SQLite level
+        let err = db.add_documents(
+            "nonexistent-dataset",
+            &[DocumentInput {
+                content: "orphan".into(),
+                metadata: None,
+            }],
+        );
+        assert!(err.is_err());
+    }
+
+    #[test]
+    fn test_add_queries_rejects_invalid_or_cross_dataset_document_id() {
+        let db = Database::in_memory().unwrap();
+        let ds1 = db
+            .create_dataset(&CreateDatasetRequest {
+                name: "ds1".into(),
+                description: None,
+                document_count: None,
+            })
+            .unwrap();
+        let ds2 = db
+            .create_dataset(&CreateDatasetRequest {
+                name: "ds2".into(),
+                description: None,
+                document_count: None,
+            })
+            .unwrap();
+        let ds2_docs = db
+            .add_documents(
+                &ds2.id,
+                &[DocumentInput {
+                    content: "doc in ds2".into(),
+                    metadata: None,
+                }],
+            )
+            .unwrap();
+
+        // Missing document ID
+        let err = db.add_queries(
+            &ds1.id,
+            &[QueryInput {
+                text: "q".into(),
+                judgments: vec![JudgmentInput {
+                    document_id: "missing-doc".into(),
+                    relevance: 1.0,
+                }],
+            }],
+        );
+        assert!(matches!(err, Err(AppError::NotFound(_))));
+        assert!(db.list_queries(&ds1.id).unwrap().is_empty());
+
+        // Document belonging to another dataset
+        let err = db.add_queries(
+            &ds1.id,
+            &[QueryInput {
+                text: "q".into(),
+                judgments: vec![JudgmentInput {
+                    document_id: ds2_docs[0].id.clone(),
+                    relevance: 2.0,
+                }],
+            }],
+        );
+        assert!(matches!(err, Err(AppError::NotFound(_))));
+        assert!(db.list_queries(&ds1.id).unwrap().is_empty());
     }
 }

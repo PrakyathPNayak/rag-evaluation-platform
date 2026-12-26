@@ -1,8 +1,9 @@
-FROM rust:1.77-slim AS builder
+FROM rust:1.88-slim AS builder
 WORKDIR /app
-COPY Cargo.toml ./
-COPY src/ ./src/
-RUN cargo build --release
+COPY Cargo.toml Cargo.lock ./
+COPY server/Cargo.toml ./server/
+COPY server/src/ ./server/src/
+RUN cargo build --release --package rageval-server
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*

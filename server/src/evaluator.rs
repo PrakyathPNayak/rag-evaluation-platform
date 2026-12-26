@@ -33,6 +33,9 @@ impl Evaluator {
     /// 4. Store per-query and aggregate metrics.
     /// 5. Mark run as completed (or failed).
     pub fn execute(&self, run_id: &str) -> Result<(), AppError> {
+        // Ensure run exists before transitioning status
+        self.db.get_evaluation_run(run_id)?;
+
         // Mark run as started
         self.db
             .update_run_status(run_id, "running", Some(&now_iso()), None)?;
@@ -238,18 +241,24 @@ fn cosine_similarity(a: &[f64], b: &[f64]) -> f64 {
     let dot: f64 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
     let norm_a: f64 = a.iter().map(|x| x * x).sum::<f64>().sqrt();
     let norm_b: f64 = b.iter().map(|x| x * x).sum::<f64>().sqrt();
-    if norm_a == 0.0 || norm_b == 0.0 {
+    if norm_a == 0.0 || norm_b == 0.0 || !norm_a.is_finite() || !norm_b.is_finite() {
         return 0.0;
     }
-    dot / (norm_a * norm_b)
+    let sim = dot / (norm_a * norm_b);
+    if sim.is_finite() {
+        sim
+    } else {
+        0.0
+    }
 }
 
 /// Arithmetic mean of a slice of f64 values.
 fn mean(values: &[f64]) -> f64 {
-    if values.is_empty() {
+    let finite: Vec<f64> = values.iter().copied().filter(|v| v.is_finite()).collect();
+    if finite.is_empty() {
         return 0.0;
     }
-    values.iter().sum::<f64>() / values.len() as f64
+    finite.iter().sum::<f64>() / finite.len() as f64
 }
 
 #[cfg(test)]

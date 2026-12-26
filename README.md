@@ -1,6 +1,6 @@
 # RAG Evaluation Platform
 
-[![CI](https://github.com/rageval/rag-evaluation-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/rageval/rag-evaluation-platform/actions/workflows/ci.yml)
+[![CI](https://github.com/PrakyathPNayak/rag-evaluation-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/PrakyathPNayak/rag-evaluation-platform/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](https://www.rust-lang.org)
 
@@ -36,7 +36,7 @@ A platform for systematically evaluating Retrieval-Augmented Generation (RAG) pi
 ```
 
 - **Rust Server** – core API, experiment management, evaluation pipeline, IR metrics, document chunking
-- **Python Sidecar** – embedding generation and LLM inference (mock implementations, swap in real models)
+- **Python Sidecar** – standalone FastAPI service with mock embedding and LLM endpoints (not yet wired to the Rust server; swap in real models before production use)
 - **SQLite** – lightweight persistence for experiments, datasets, documents, queries, configs, runs, and metric results
 
 ## Quick Start
@@ -152,7 +152,7 @@ When you execute a run, the server:
 
 1. **Loads** the evaluation config and associated dataset
 2. **Chunks** all documents using fixed-size chunking (configurable size and overlap)
-3. **Embeds** chunks and queries using mock embeddings (deterministic character-frequency vectors)
+3. **Embeds** chunks and queries locally using deterministic mock heuristic embeddings (character-frequency vectors; the Rust server does not yet call the FastAPI Python sidecar)
 4. **Ranks** chunks by cosine similarity to each query
 5. **Deduplicates** chunks back to source documents
 6. **Computes** per-query IR metrics: NDCG, MRR, Precision@K, Recall@K
@@ -216,8 +216,8 @@ rag-evaluation-platform/
 
 ## Known Limitations
 
-- Mock embeddings only (no real semantic similarity yet)
-- Synchronous evaluation execution
+- Deterministic mock heuristic embeddings only in the Rust evaluator (the FastAPI Python sidecar is not yet wired into the evaluation pipeline, and its own endpoints also return mock responses)
+- Synchronous evaluation pipeline executed via `tokio::task::spawn_blocking` (no async job queue / polling yet)
 - No pagination on list endpoints
 - No authentication
 

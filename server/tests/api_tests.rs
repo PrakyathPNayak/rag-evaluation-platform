@@ -377,6 +377,32 @@ async fn test_full_evaluation_via_http() {
     assert_eq!(aggregates.len(), 4);
     for agg in &aggregates {
         let val = agg["metric_value"].as_f64().unwrap();
-        assert!(val >= 0.0 && val <= 1.0);
+        assert!((0.0..=1.0).contains(&val));
     }
+}
+
+#[tokio::test]
+async fn test_add_queries_invalid_document_fk() {
+    let app = test_app();
+
+    let (_, ds_body) =
+        json_request(&app, Method::POST, "/api/datasets", json!({"name": "ds"})).await;
+    let ds_id = ds_body["data"]["id"].as_str().unwrap();
+
+    let (status, body) = json_request(
+        &app,
+        Method::POST,
+        &format!("/api/datasets/{ds_id}/queries"),
+        json!({
+            "queries": [{
+                "text": "query with missing doc",
+                "judgments": [
+                    {"document_id": "nonexistent-doc-id", "relevance": 1.0}
+                ]
+            }]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "not_found");
 }

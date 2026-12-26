@@ -178,6 +178,13 @@ impl AddQueriesRequest {
                     "query[{i}] text must be 1 byte to 1 MB"
                 )));
             }
+            for (j, judgment) in q.judgments.iter().enumerate() {
+                if !judgment.relevance.is_finite() {
+                    return Err(AppError::Validation(format!(
+                        "query[{i}].judgments[{j}] relevance must be a finite number"
+                    )));
+                }
+            }
         }
         Ok(())
     }

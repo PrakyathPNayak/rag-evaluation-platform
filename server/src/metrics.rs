@@ -4,29 +4,51 @@
 //! These are used by the evaluation pipeline to score retrieval results against
 //! human relevance judgments.
 
+/// Sanitize a relevance score so negative, NaN, and infinite values become `0.0`.
+fn sanitize_relevance(rel: f64) -> f64 {
+    if rel.is_finite() && rel > 0.0 {
+        rel
+    } else {
+        0.0
+    }
+}
+
 /// Normalized Discounted Cumulative Gain at position k.
 ///
 /// Uses the TREC-style DCG formulation: `DCG@k = Σ rel_i / log2(rank + 1)`
 /// where rank is 1-based. This avoids division by zero at rank 1 (since
 /// `log2(2) = 1`) without needing a special case for the first position.
 ///
+/// Negative, NaN, and non-finite relevance scores are clamped to `0.0`.
+/// Returns `0.0` when `idcg` is zero or non-finite.
+///
 /// Reference: Manning, Raghavan, Schütze. "Introduction to Information Retrieval", Ch. 8.
 pub fn ndcg(relevance_scores: &[f64], k: usize) -> f64 {
     if relevance_scores.is_empty() || k == 0 {
         return 0.0;
     }
-    let k = k.min(relevance_scores.len());
+    let sanitized: Vec<f64> = relevance_scores
+        .iter()
+        .copied()
+        .map(sanitize_relevance)
+        .collect();
+    let k = k.min(sanitized.len());
 
-    let dcg = dcg_at_k(relevance_scores, k);
+    let dcg = dcg_at_k(&sanitized, k);
 
-    let mut ideal = relevance_scores.to_vec();
-    ideal.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+    let mut ideal = sanitized;
+    ideal.sort_by(|a, b| b.total_cmp(a));
     let idcg = dcg_at_k(&ideal, k);
 
-    if idcg == 0.0 {
+    if idcg <= 0.0 || !idcg.is_finite() || !dcg.is_finite() {
         0.0
     } else {
-        dcg / idcg
+        let ratio = dcg / idcg;
+        if ratio.is_finite() {
+            ratio.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
     }
 }
 
@@ -57,14 +79,15 @@ fn dcg_at_k(scores: &[f64], k: usize) -> f64 {
 /// `relevant_positions` contains 1-based positions of relevant documents
 /// in the ranked result list. Returns 0.0 if no relevant documents exist.
 pub fn mrr(relevant_positions: &[usize]) -> f64 {
-    if relevant_positions.is_empty() {
+    let Some(min_pos) = relevant_positions.iter().copied().filter(|&p| p > 0).min() else {
         return 0.0;
+    };
+    let rr = 1.0 / min_pos as f64;
+    if rr.is_finite() {
+        rr.clamp(0.0, 1.0)
+    } else {
+        0.0
     }
-    let min_pos = relevant_positions.iter().copied().min().unwrap_or(0);
-    if min_pos == 0 {
-        return 0.0;
-    }
-    1.0 / min_pos as f64
 }
 
 /// Precision at k: fraction of top-k results that are relevant.
@@ -76,7 +99,7 @@ pub fn precision_at_k(relevant: &[bool], k: usize) -> f64 {
     }
     let k = k.min(relevant.len());
     let count = relevant.iter().take(k).filter(|&&r| r).count();
-    count as f64 / k as f64
+    (count as f64 / k as f64).clamp(0.0, 1.0)
 }
 
 /// Recall at k: fraction of all relevant documents found in the top-k results.
@@ -88,7 +111,7 @@ pub fn recall_at_k(relevant: &[bool], total_relevant: usize, k: usize) -> f64 {
     }
     let k = k.min(relevant.len());
     let found = relevant.iter().take(k).filter(|&&r| r).count();
-    found as f64 / total_relevant as f64
+    (found as f64 / total_relevant as f64).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -174,19 +197,37 @@ mod tests {
 
     #[test]
     fn test_ndcg_nan_scores() {
-        // NaN relevance should not crash
+        // NaN relevance should be sanitized to 0.0 and yield a finite score in [0, 1]
         let scores = vec![f64::NAN, 1.0, 2.0];
         let result = ndcg(&scores, 3);
-        // Result may be NaN but should not panic
-        let _ = result;
+        assert!(result.is_finite(), "expected finite NDCG, got {result}");
+        assert!((0.0..=1.0).contains(&result));
+
+        let all_nan = vec![f64::NAN, f64::NAN];
+        assert_eq!(ndcg(&all_nan, 2), 0.0);
+    }
+
+    #[test]
+    fn test_ndcg_infinite_scores() {
+        let scores = vec![f64::INFINITY, 2.0, f64::NEG_INFINITY];
+        let result = ndcg(&scores, 3);
+        assert!(result.is_finite(), "expected finite NDCG, got {result}");
+        assert!((0.0..=1.0).contains(&result));
+
+        let only_inf = vec![f64::INFINITY, f64::NEG_INFINITY];
+        assert_eq!(ndcg(&only_inf, 2), 0.0);
     }
 
     #[test]
     fn test_ndcg_negative_relevance() {
         let scores = vec![-1.0, -2.0, 0.0];
         let result = ndcg(&scores, 3);
-        // Negative scores: DCG and IDCG both negative, ratio still valid
-        assert!(result.is_finite());
+        assert_eq!(result, 0.0);
+
+        let mixed = vec![-3.0, 2.0, 1.0];
+        let mixed_result = ndcg(&mixed, 3);
+        assert!(mixed_result.is_finite());
+        assert!(mixed_result > 0.0 && mixed_result < 1.0);
     }
 
     #[test]
@@ -227,5 +268,14 @@ mod tests {
     fn test_mrr_zero_position() {
         // 0 is not a valid 1-based position
         assert_eq!(mrr(&[0]), 0.0);
+        // Invalid 0 entries should be ignored when valid ranks exist
+        assert!((mrr(&[0, 2]) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_recall_clamped_when_total_relevant_smaller() {
+        let relevant = vec![true, true, true];
+        assert_eq!(recall_at_k(&relevant, 1, 3), 1.0);
+        assert_eq!(recall_at_k(&relevant, 2, 0), 0.0);
     }
 }

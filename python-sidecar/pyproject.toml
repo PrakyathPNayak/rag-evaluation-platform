@@ -3,7 +3,7 @@ name = "rageval-python-sidecar"
 version = "0.1.0"
 description = "Python sidecar for RAG Evaluation Platform - embedding and LLM services"
 license = "MIT"
-authors = [{ name = "RAG Eval Contributors" }]
+authors = [{ name = "Prakyath P Nayak" }]
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.100.0,<1.0",

@@ -15,7 +15,9 @@ pub async fn create_dataset(
     Json(req): Json<CreateDatasetRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     req.validate()?;
-    let dataset = db.create_dataset(&req)?;
+    let dataset = tokio::task::spawn_blocking(move || db.create_dataset(&req))
+        .await
+        .map_err(|e| AppError::Internal(format!("blocking task failed: {e}")))??;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(json!({ "data": dataset })),
@@ -24,7 +26,9 @@ pub async fn create_dataset(
 
 /// List all datasets.
 pub async fn list_datasets(State(db): State<Database>) -> Result<impl IntoResponse, AppError> {
-    let datasets = db.list_datasets()?;
+    let datasets = tokio::task::spawn_blocking(move || db.list_datasets())
+        .await
+        .map_err(|e| AppError::Internal(format!("blocking task failed: {e}")))??;
     Ok(Json(json!({ "data": datasets })))
 }
 
@@ -33,7 +37,9 @@ pub async fn get_dataset(
     State(db): State<Database>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
-    let dataset = db.get_dataset(&id)?;
+    let dataset = tokio::task::spawn_blocking(move || db.get_dataset(&id))
+        .await
+        .map_err(|e| AppError::Internal(format!("blocking task failed: {e}")))??;
     Ok(Json(json!({ "data": dataset })))
 }
 
@@ -44,9 +50,13 @@ pub async fn add_documents(
     Json(req): Json<AddDocumentsRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     req.validate()?;
-    // Verify dataset exists
-    db.get_dataset(&id)?;
-    let docs = db.add_documents(&id, &req.documents)?;
+    let docs = tokio::task::spawn_blocking(move || {
+        // Verify dataset exists
+        db.get_dataset(&id)?;
+        db.add_documents(&id, &req.documents)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("blocking task failed: {e}")))??;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(json!({ "data": docs })),
@@ -60,9 +70,13 @@ pub async fn add_queries(
     Json(req): Json<AddQueriesRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     req.validate()?;
-    // Verify dataset exists
-    db.get_dataset(&id)?;
-    let queries = db.add_queries(&id, &req.queries)?;
+    let queries = tokio::task::spawn_blocking(move || {
+        // Verify dataset exists
+        db.get_dataset(&id)?;
+        db.add_queries(&id, &req.queries)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("blocking task failed: {e}")))??;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(json!({ "data": queries })),

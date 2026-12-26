@@ -16,7 +16,9 @@ pub async fn create_config(
     Json(req): Json<CreateEvaluationConfigRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     req.validate()?;
-    let config = db.create_evaluation_config(&req)?;
+    let config = tokio::task::spawn_blocking(move || db.create_evaluation_config(&req))
+        .await
+        .map_err(|e| AppError::Internal(format!("blocking task failed: {e}")))??;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(json!({ "data": config })),
@@ -28,7 +30,9 @@ pub async fn create_run(
     State(db): State<Database>,
     Json(req): Json<CreateEvaluationRunRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let run = db.create_evaluation_run(&req)?;
+    let run = tokio::task::spawn_blocking(move || db.create_evaluation_run(&req))
+        .await
+        .map_err(|e| AppError::Internal(format!("blocking task failed: {e}")))??;
     Ok((
         axum::http::StatusCode::CREATED,
         Json(json!({ "data": run })),
@@ -40,9 +44,13 @@ pub async fn execute_run(
     State(db): State<Database>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
-    let evaluator = Evaluator::new(db.clone());
-    evaluator.execute(&id)?;
-    let run = db.get_run_with_results(&id)?;
+    let run = tokio::task::spawn_blocking(move || {
+        let evaluator = Evaluator::new(db.clone());
+        evaluator.execute(&id)?;
+        db.get_run_with_results(&id)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("evaluation task failed: {e}")))??;
     Ok(Json(json!({ "data": run })))
 }
 
@@ -51,7 +59,9 @@ pub async fn get_run(
     State(db): State<Database>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
-    let run = db.get_run_with_results(&id)?;
+    let run = tokio::task::spawn_blocking(move || db.get_run_with_results(&id))
+        .await
+        .map_err(|e| AppError::Internal(format!("blocking task failed: {e}")))??;
     Ok(Json(json!({ "data": run })))
 }
 
@@ -60,6 +70,8 @@ pub async fn get_run_results(
     State(db): State<Database>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
-    let results = db.get_metric_results(&id)?;
+    let results = tokio::task::spawn_blocking(move || db.get_metric_results(&id))
+        .await
+        .map_err(|e| AppError::Internal(format!("blocking task failed: {e}")))??;
     Ok(Json(json!({ "data": results })))
 }

@@ -13,7 +13,7 @@ Thank you for your interest in contributing! This guide will help you get starte
 ### Getting Started
 
 ```bash
-git clone https://github.com/rageval/rag-evaluation-platform.git
+git clone https://github.com/PrakyathPNayak/rag-evaluation-platform.git
 cd rag-evaluation-platform
 
 # Rust server
